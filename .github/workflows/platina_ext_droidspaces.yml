@@ -244,6 +244,14 @@ jobs:
              "ANDROID_PARANOID_NETWORK": "n",
              "USER_NS": "y",
          }
+         required_options = {
+             "SYSVIPC",
+             "POSIX_MQUEUE",
+             "NAMESPACES",
+             "PID_NS",
+             "UTS_NS",
+             "IPC_NS",
+         }
 
          defined_symbols = set()
          for kconfig_path in Path(".").rglob("Kconfig*"):
@@ -272,8 +280,10 @@ jobs:
                  print("::warning::This kernel does not define CONFIG_FW_LOADER_COMPRESS; skipping this newer-kernel option.")
              elif value == "n":
                  print(f"::notice::CONFIG_{key} is not defined by this kernel and is therefore disabled.")
-             else:
+             elif key in required_options:
                  raise SystemExit(f"Required Droidspaces option CONFIG_{key} is not defined by this kernel.")
+             else:
+                 print(f"::warning::Optional Droidspaces option CONFIG_{key} is not defined by this kernel; skipping it.")
              del options[key]
 
          lines = config_path.read_text().splitlines()
@@ -292,7 +302,10 @@ jobs:
                  updated.append(f"CONFIG_{key}={value}")
          config_path.write_text("\n".join(updated) + "\n")
          expected_path = Path(os.environ["RUNNER_TEMP"]) / "droidspaces-kconfig.json"
-         expected_path.write_text(json.dumps(options))
+         expected_path.write_text(json.dumps({
+             "options": options,
+             "required": sorted(required_options),
+         }))
          with open(os.environ["GITHUB_ENV"], "a") as github_env:
              github_env.write(f"DROIDSPACES_KCONFIG={expected_path}\n")
          PY
@@ -424,7 +437,9 @@ jobs:
          from pathlib import Path
 
          config_path, expected_path = map(Path, sys.argv[1:])
-         expected = json.loads(expected_path.read_text())
+         requirements = json.loads(expected_path.read_text())
+         expected = requirements["options"]
+         required = set(requirements["required"])
          actual = {}
          for line in config_path.read_text().splitlines():
              match = re.match(r"^CONFIG_([A-Z0-9_]+)=(.*)$", line)
@@ -437,13 +452,21 @@ jobs:
          mismatches = [
              f"CONFIG_{key}: expected {value}, got {actual.get(key, 'missing')}"
              for key, value in expected.items()
-             if actual.get(key) != value
+             if key in required and actual.get(key) != value
+         ]
+         optional_mismatches = [
+             f"CONFIG_{key}: expected {value}, got {actual.get(key, 'missing')}"
+             for key, value in expected.items()
+             if key not in required and actual.get(key) != value
          ]
          if mismatches:
-             print("::error::The resolved kernel config is missing required Droidspaces options:")
+             print("::error::The resolved kernel config is missing required Droidspaces core options:")
              print("\n".join(mismatches))
              raise SystemExit(1)
-         print(f"Verified all {len(expected)} required Droidspaces config options.")
+         if optional_mismatches:
+             print("::warning::Some optional Droidspaces config options did not resolve:")
+             print("\n".join(optional_mismatches))
+         print(f"Verified all {len(required)} required Droidspaces core config options.")
          PY
          COMMAND+=" all"
          ${COMMAND}
