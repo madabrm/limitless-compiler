@@ -173,6 +173,8 @@ jobs:
             exit 1
          fi
          python3 - "$CONFIG_FILE" <<'PY'
+         import json
+         import os
          import re
          import sys
          from pathlib import Path
@@ -243,6 +245,28 @@ jobs:
              "USER_NS": "y",
          }
 
+         defined_symbols = set()
+         for kconfig_path in Path(".").rglob("Kconfig*"):
+             if ".git" in kconfig_path.parts:
+                 continue
+             for line in kconfig_path.read_text(errors="replace").splitlines():
+                 match = re.match(r"^(?:menu)?config\s+([A-Z0-9_]+)\b", line)
+                 if match:
+                     defined_symbols.add(match.group(1))
+
+         if "NF_CONNTRACK_NETLINK" not in defined_symbols and "NF_CT_NETLINK" in defined_symbols:
+             options["NF_CT_NETLINK"] = options.pop("NF_CONNTRACK_NETLINK")
+         for key, value in list(options.items()):
+             if key in defined_symbols:
+                 continue
+             if key == "FW_LOADER_COMPRESS":
+                 print("::warning::This kernel does not define CONFIG_FW_LOADER_COMPRESS; skipping this newer-kernel option.")
+             elif value == "n":
+                 print(f"::notice::CONFIG_{key} is not defined by this kernel and is therefore disabled.")
+             else:
+                 raise SystemExit(f"Required Droidspaces option CONFIG_{key} is not defined by this kernel.")
+             del options[key]
+
          lines = config_path.read_text().splitlines()
          found = set()
          updated = []
@@ -258,20 +282,69 @@ jobs:
              if key not in found:
                  updated.append(f"CONFIG_{key}={value}")
          config_path.write_text("\n".join(updated) + "\n")
+         expected_path = Path(os.environ["RUNNER_TEMP"]) / "droidspaces-kconfig.json"
+         expected_path.write_text(json.dumps(options))
+         with open(os.environ["GITHUB_ENV"], "a") as github_env:
+             github_env.write(f"DROIDSPACES_KCONFIG={expected_path}\n")
          PY
 
          patch_dir="$(mktemp -d)"
          trap 'rm -rf "$patch_dir"' EXIT
          curl -fsSL "https://raw.githubusercontent.com/ravindu644/Droidspaces-OSS/158810fb918307cf1dee1de910fd23b613d92c0f/Documentation/resources/kernel-patches/non-GKI/01.fix_kernel_panic_in_xt_qtaguid.patch" -o "$patch_dir/01.patch"
          curl -fsSL "https://raw.githubusercontent.com/ravindu644/Droidspaces-OSS/158810fb918307cf1dee1de910fd23b613d92c0f/Documentation/resources/kernel-patches/non-GKI/02.fix_restore%20cgroup%20file%20prefix%20handling%20.patch" -o "$patch_dir/02.patch"
-         for patch_file in "$patch_dir"/*.patch; do
-            if git apply --check "$patch_file" >/dev/null 2>&1; then
-               git apply "$patch_file"
-               echo "Applied Droidspaces patch: $(basename "$patch_file")"
-            else
-               echo "::warning::Skipping incompatible Droidspaces patch $(basename "$patch_file"); its target or context is not present in this kernel tree."
+         if [ -f net/netfilter/xt_qtaguid.c ]; then
+            if ! git apply --check "$patch_dir/01.patch"; then
+               echo "::error::The kernel contains xt_qtaguid.c, but the Droidspaces qtaguid patch does not apply. Update the kernel source or patch before building."
+               exit 1
             fi
-         done
+            git apply "$patch_dir/01.patch"
+            echo "Applied Droidspaces qtaguid patch."
+         else
+            echo "::warning::The kernel has no net/netfilter/xt_qtaguid.c, so the qtaguid-specific patch is not applicable."
+         fi
+
+         if git apply --check "$patch_dir/02.patch" >/dev/null 2>&1; then
+            git apply "$patch_dir/02.patch"
+            echo "Applied upstream Droidspaces cgroup patch."
+         elif [ -f kernel/cgroup.c ]; then
+            python3 - <<'PY'
+         from pathlib import Path
+
+         path = Path("kernel/cgroup.c")
+         source = path.read_text()
+         function_start = source.find("static int cgroup_add_file(")
+         if function_start < 0:
+             raise SystemExit("Cannot find cgroup_add_file() for the 4.4 compatibility patch.")
+         function_end = source.find("\n}", function_start)
+         if function_end < 0:
+             raise SystemExit("Cannot find the end of cgroup_add_file().")
+         function = source[function_start:function_end]
+         anchor = "\treturn 0;"
+         if function.count(anchor) != 1:
+             raise SystemExit("Cannot safely locate cgroup_add_file() return for the 4.4 compatibility patch.")
+         required_symbols = ("CGRP_ROOT_NOPREFIX", "CFTYPE_NO_PREFIX", "kernfs_create_link")
+         if not all(symbol in source for symbol in required_symbols[:2]):
+             raise SystemExit("The 4.4 cgroup implementation lacks symbols required by the Droidspaces compatibility patch.")
+         kernfs_header = Path("include/linux/kernfs.h")
+         if not kernfs_header.is_file() or required_symbols[2] not in kernfs_header.read_text():
+             raise SystemExit("The 4.4 kernel lacks kernfs_create_link() required by the Droidspaces compatibility patch.")
+         addition = (
+             "\tif (cft->ss && (cgrp->root->flags & CGRP_ROOT_NOPREFIX) && "
+             "!(cft->flags & CFTYPE_NO_PREFIX)) {\n"
+             "\t\tsnprintf(name, CGROUP_FILE_NAME_MAX, \"%s.%s\",\n"
+             "\t\t\t cgroup_on_dfl(cgrp) ? cft->ss->name : cft->ss->legacy_name,\n"
+             "\t\t\t cft->name);\n"
+             "\t\tkernfs_create_link(cgrp->kn, name, kn);\n"
+             "\t}\n\n"
+         )
+         patched = function.replace(anchor, addition + anchor, 1)
+         path.write_text(source[:function_start] + patched + source[function_end:])
+         PY
+            echo "Applied Droidspaces cgroup compatibility patch for kernel/cgroup.c."
+         else
+            echo "::error::The upstream Droidspaces cgroup patch does not apply and no supported kernel/cgroup.c compatibility path was found."
+            exit 1
+         fi
     - name: LTO
       run: |
          if [ ${{ inputs.kernel-url }} != false ]; then
@@ -309,10 +382,12 @@ jobs:
          mkdir -p -v out
          if [ ${{ inputs.kernel-url }} != false ]; then
             cd kernel-dir
-            COMMAND="make -j$(nproc --all) ${{ inputs.kernel-config }} ARCH=arm64 O=../out all"
+            COMMAND="make -j$(nproc --all) ${{ inputs.kernel-config }} ARCH=arm64 O=../out"
+            CONFIG_PATH="../out/.config"
          fi
          if [ ${{ inputs.kernel-url }} == false ]; then
-            COMMAND="make -j$(nproc --all) ${{ inputs.kernel-config }} ARCH=arm64 O=out all"
+            COMMAND="make -j$(nproc --all) ${{ inputs.kernel-config }} ARCH=arm64 O=out"
+            CONFIG_PATH="out/.config"
          fi
          if [ ${{ inputs.aosp-clang }} == false ]; then
             echo "aosp-clang disable"
@@ -332,6 +407,36 @@ jobs:
          elif [ ${{ inputs.compiler }} == llvm ] && [ ${{ inputs.aosp-clang }} != false ]; then
             COMMAND+=" CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- CLANG_TRIPLE=aarch64-linux-gnu- CC=clang LLVM=1 LLVM_IAS=0 AR=llvm-ar NM=llvm-nm STRIP=llvm-strip OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf HOSTCC=clang HOSTCXX=clang++ HOSTAR=llvm-ar"
          fi
+         ${COMMAND}
+         python3 - "$CONFIG_PATH" "$DROIDSPACES_KCONFIG" <<'PY'
+         import json
+         import re
+         import sys
+         from pathlib import Path
+
+         config_path, expected_path = map(Path, sys.argv[1:])
+         expected = json.loads(expected_path.read_text())
+         actual = {}
+         for line in config_path.read_text().splitlines():
+             match = re.match(r"^CONFIG_([A-Z0-9_]+)=(.*)$", line)
+             if match:
+                 actual[match.group(1)] = match.group(2)
+                 continue
+             match = re.match(r"^# CONFIG_([A-Z0-9_]+) is not set$", line)
+             if match:
+                 actual[match.group(1)] = "n"
+         mismatches = [
+             f"CONFIG_{key}: expected {value}, got {actual.get(key, 'missing')}"
+             for key, value in expected.items()
+             if actual.get(key) != value
+         ]
+         if mismatches:
+             print("::error::The resolved kernel config is missing required Droidspaces options:")
+             print("\n".join(mismatches))
+             raise SystemExit(1)
+         print(f"Verified all {len(expected)} required Droidspaces config options.")
+         PY
+         COMMAND+=" all"
          ${COMMAND}
     - name: AnyKernel3
       run: |
