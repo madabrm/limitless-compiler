@@ -256,6 +256,15 @@ jobs:
 
          if "NF_CONNTRACK_NETLINK" not in defined_symbols and "NF_CT_NETLINK" in defined_symbols:
              options["NF_CT_NETLINK"] = options.pop("NF_CONNTRACK_NETLINK")
+         if (
+             "NETFILTER_XT_TARGET_MASQUERADE" not in defined_symbols
+             and "IP_NF_TARGET_MASQUERADE" in defined_symbols
+         ):
+             del options["NETFILTER_XT_TARGET_MASQUERADE"]
+             print(
+                 "::notice::Using CONFIG_IP_NF_TARGET_MASQUERADE for masquerade support; "
+                 "this kernel does not define CONFIG_NETFILTER_XT_TARGET_MASQUERADE."
+             )
          for key, value in list(options.items()):
              if key in defined_symbols:
                  continue
