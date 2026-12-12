@@ -40,7 +40,7 @@ on:
         type: string
       kernelsu:
         description: 'KernelSU | false for disable'
-        default: 'main'
+        default: 'old'
         required: true
         type: string
       disable-lto:
