@@ -1,0 +1,467 @@
+# Annoy Project
+name: platina_ext_droidspaces
+on:
+  workflow_dispatch:
+    inputs:
+      ubuntu:
+        description: 'Run on'
+        default: 'ubuntu-latest'
+        required: true
+        type: string
+      name:
+        description: 'Name'
+        default: '4.4.302-Droidspaces'
+        required: true
+        type: string
+      compiler:
+        description: 'Compiler | gcc|clang|llvm'
+        default: 'clang'
+        required: true
+        type: string
+      aosp-clang:
+        description: 'Clang | false for disable'
+        default: '20'
+        required: true
+        type: string
+      kernel-url:
+        description: 'Kernel-url'
+        default: 'https://github.com/FirmanBell/kernel_xiaomi_platina.git'
+        required: true
+        type: string
+      kernel-branch:
+        description: 'Kernel-branch'
+        default: '16.2-ksu'
+        required: true
+        type: string
+      kernel-config:
+        description: 'Kernel-config'
+        default: 'platina_defconfig'
+        required: true
+        type: string
+      kernelsu:
+        description: 'KernelSU | false for disable'
+        default: 'main'
+        required: true
+        type: string
+      disable-lto:
+        description: 'Disable LTO'
+        default: 'true'
+        required: true
+        type: string
+      AK3:
+        description: 'AnyKernel3'
+        default: 'https://github.com/FirmanBell/AnyKernel3.git -b platina'
+        required: true
+        type: string
+jobs:
+  linext-24:
+    runs-on: ${{ inputs.ubuntu }}
+    steps:
+    - name: Checkin
+      run: |
+         echo "name: ${{ inputs.name }}"
+         echo "compiler: ${{ inputs.compiler }}"
+         echo "aosp-clang: ${{ inputs.aosp-clang }}"
+         if [ ${{ inputs.kernel-url }} != false ]; then
+            echo "kernel-url: ${{ inputs.kernel-url }}"
+            echo "kernel-branch: ${{ inputs.kernel-branch }}"
+         fi
+         if [ ${{ inputs.kernel-url }} == false ]; then
+            echo "kernel-url: use current repo"
+            sudo timedatectl set-timezone Asia/Jakarta
+            if [ ${{ inputs.kernel-branch }} != main ]; then
+               echo "custom-sc: ${{ inputs.kernel-branch }}"
+            fi
+            if [ ${{ inputs.kernel-branch }} == main ]; then
+               echo "custom-sc: disable"
+            fi
+         fi
+         echo "kernel-config: ${{ inputs.kernel-config }}"
+         echo "kernelsu: ${{ inputs.kernelsu }}"
+         echo "disable-lto: ${{ inputs.disable-lto }}"
+         echo "Annoy Project"
+    - name: Checkout
+      uses: actions/checkout@v4
+    - name: Setup Packages
+      run: |
+         sudo timedatectl set-timezone Asia/Jakarta
+         sudo apt update -y
+         sudo apt-get install --no-install-recommends -y gcc-arm-linux-gnueabi gcc-aarch64-linux-gnu lld llvm g++-aarch64-linux-gnu
+         aria2c -q https://raw.githubusercontent.com/Homebrew/install/master/uninstall.sh && NONINTERACTIVE=1 bash ./uninstall.sh -f -q
+         if [ -f /bin/swapon ]; then
+             export SWAP_FILE=$(swapon --show=NAME | tail -n 1)
+             sudo swapoff $SWAP_FILE
+             sudo rm $SWAP_FILE
+             sudo fallocate -l 16G $SWAP_FILE
+             sudo chmod 600 $SWAP_FILE
+             sudo mkswap $SWAP_FILE
+             sudo swapon $SWAP_FILE
+             unset SWAP_FILE
+         fi
+    - name: Setup GCC
+      run: |
+         if [ ${{ inputs.aosp-clang }} == false ]; then
+            echo "aosp-clang disable"
+         else
+            mkdir -p -v $HOME/gcc-64
+            git clone -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git $HOME/gcc-64
+            mkdir -p -v $HOME/gcc-32
+            git clone -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git $HOME/gcc-32
+         fi
+    - name: Setup Clang
+      run: |
+         if [ ${{ inputs.aosp-clang }} == false ]; then
+            echo "aosp-clang disable"
+         else
+            if [ ${{ inputs.aosp-clang }} == "10" ]; then
+                aria2c -o aosp-clang.tar.gz https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/llvm-r399163b/clang-r399163.tar.gz
+            elif [ ${{ inputs.aosp-clang }} == "11" ]; then
+                aria2c -o aosp-clang.tar.gz https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/llvm-r416183/clang-r399163b.tar.gz
+            elif [ ${{ inputs.aosp-clang }} == "12" ]; then
+                aria2c -o aosp-clang.tar.gz https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/llvm-r416183/clang-r416183.tar.gz
+            elif [ ${{ inputs.aosp-clang }} == "13" ]; then
+                aria2c -o aosp-clang.tar.gz https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android13-release/clang-r450784d.tar.gz
+            elif [ ${{ inputs.aosp-clang }} == "17" ]; then
+                aria2c -o aosp-clang.tar.gz https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz
+            elif [ ${{ inputs.aosp-clang }} == "18" ]; then
+                aria2c -o aosp-clang.tar.gz https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r522817.tar.gz
+            elif [ ${{ inputs.aosp-clang }} == "19" ]; then
+                aria2c -o aosp-clang.tar.gz https://github.com/ThRE-Team/direct/releases/download/clang-r536225/clang-r536225.tar.gz
+            elif [ ${{ inputs.aosp-clang }} == "20" ]; then
+                aria2c -o aosp-clang.tar.gz https://github.com/ThRE-Team/direct/releases/download/clang-r547379/clang-r547379.tar.gz
+            elif [ ${{ inputs.aosp-clang }} == "21" ]; then
+                aria2c -o aosp-clang.tar.gz https://github.com/ThRE-Team/direct/releases/download/clang-r574158/clang-r574158.tar.gz
+            elif [ ${{ inputs.aosp-clang }} == "22" ]; then
+                aria2c -o aosp-clang.tar.gz https://github.com/ThRE-Team/direct/releases/download/clang-r596125/clang-r596125.tar.gz
+            elif [ ${{ inputs.aosp-clang }} == "23" ]; then
+                aria2c -o aosp-clang.tar.gz https://github.com/ThRE-Team/direct/releases/download/clang-r614150/clang-r614150.tar.gz
+            elif [ ${{ inputs.aosp-clang }} != false ]; then
+                aria2c -o aosp-clang.tar.gz ${{ inputs.aosp-clang }}
+            fi
+            mkdir $HOME/clang -p -v
+            tar -C $HOME/clang -zxf aosp-clang.tar.gz
+         fi
+    - name: Setup Kernel
+      run: |
+         if [ ${{ inputs.kernel-url }} != false ]; then
+            git clone --depth=1 ${{ inputs.kernel-url }} -b ${{ inputs.kernel-branch }} kernel-dir
+         else
+            if [ ${{ inputs.kernel-branch }} != main ]; then
+               ${{ inputs.kernel-branch }}
+            else
+               echo "custom-sc: disable"
+            fi
+            ls
+         fi
+    - name: Configure Droidspaces (non-GKI)
+      env:
+        KERNEL_URL: ${{ inputs.kernel-url }}
+        KERNEL_CONFIG: ${{ inputs.kernel-config }}
+      run: |
+         if [ "$KERNEL_URL" != false ]; then
+            cd kernel-dir
+         fi
+         case "$KERNEL_CONFIG" in
+            ""|*[!A-Za-z0-9_.-]*)
+               echo "::error::Kernel config must be a filename containing only letters, numbers, dots, underscores, and hyphens."
+               exit 1
+               ;;
+         esac
+         CONFIG_FILE="arch/arm64/configs/$KERNEL_CONFIG"
+         if [ ! -f "$CONFIG_FILE" ]; then
+            echo "::error::Kernel config not found: $CONFIG_FILE"
+            exit 1
+         fi
+         python3 - "$CONFIG_FILE" <<'PY'
+         import json
+         import os
+         import re
+         import sys
+         from pathlib import Path
+
+         config_path = Path(sys.argv[1])
+         options = {
+             "SYSCTL": "y",
+             "SYSVIPC": "y",
+             "POSIX_MQUEUE": "y",
+             "NAMESPACES": "y",
+             "PID_NS": "y",
+             "UTS_NS": "y",
+             "IPC_NS": "y",
+             "SECCOMP": "y",
+             "SECCOMP_FILTER": "y",
+             "CGROUPS": "y",
+             "CGROUP_DEVICE": "y",
+             "CGROUP_SCHED": "y",
+             "FAIR_GROUP_SCHED": "y",
+             "CGROUP_FREEZER": "y",
+             "CGROUP_NET_PRIO": "y",
+             "MEMCG": "y",
+             "MEMCG_SWAP": "y",
+             "CFS_BANDWIDTH": "y",
+             "CGROUP_PIDS": "y",
+             "CPUSETS": "y",
+             "CGROUP_CPUACCT": "y",
+             "DEVTMPFS": "y",
+             "OVERLAY_FS": "y",
+             "TMPFS_POSIX_ACL": "y",
+             "TMPFS_XATTR": "y",
+             "FW_LOADER": "y",
+             "FW_LOADER_USER_HELPER": "y",
+             "FW_LOADER_COMPRESS": "y",
+             "NET_NS": "y",
+             "VETH": "y",
+             "BRIDGE": "y",
+             "NETFILTER": "y",
+             "BRIDGE_NETFILTER": "y",
+             "NETFILTER_ADVANCED": "y",
+             "NF_CONNTRACK": "y",
+             "IP_NF_IPTABLES": "y",
+             "IP_NF_FILTER": "y",
+             "NF_NAT": "y",
+             "NF_TABLES": "y",
+             "IP_NF_TARGET_MASQUERADE": "y",
+             "NETFILTER_XT_TARGET_MASQUERADE": "y",
+             "NETFILTER_XT_TARGET_TCPMSS": "y",
+             "NETFILTER_XT_MATCH_ADDRTYPE": "y",
+             "NF_CONNTRACK_NETLINK": "y",
+             "NF_NAT_REDIRECT": "y",
+             "IP_ADVANCED_ROUTER": "y",
+             "IP_MULTIPLE_TABLES": "y",
+             "NF_CONNTRACK_IPV4": "y",
+             "NF_NAT_IPV4": "y",
+             "IP_NF_NAT": "y",
+             "IPV6": "y",
+             "IPV6_MULTIPLE_TABLES": "y",
+             "IP6_NF_IPTABLES": "y",
+             "IP6_NF_FILTER": "y",
+             "IP6_NF_MANGLE": "y",
+             "IP6_NF_NAT": "y",
+             "IP6_NF_TARGET_MASQUERADE": "y",
+             "NF_CONNTRACK_IPV6": "y",
+             "NF_NAT_IPV6": "y",
+             "MACVLAN": "y",
+             "ANDROID_PARANOID_NETWORK": "n",
+             "USER_NS": "y",
+         }
+
+         defined_symbols = set()
+         for kconfig_path in Path(".").rglob("Kconfig*"):
+             if ".git" in kconfig_path.parts:
+                 continue
+             for line in kconfig_path.read_text(errors="replace").splitlines():
+                 match = re.match(r"^(?:menu)?config\s+([A-Z0-9_]+)\b", line)
+                 if match:
+                     defined_symbols.add(match.group(1))
+
+         if "NF_CONNTRACK_NETLINK" not in defined_symbols and "NF_CT_NETLINK" in defined_symbols:
+             options["NF_CT_NETLINK"] = options.pop("NF_CONNTRACK_NETLINK")
+         for key, value in list(options.items()):
+             if key in defined_symbols:
+                 continue
+             if key == "FW_LOADER_COMPRESS":
+                 print("::warning::This kernel does not define CONFIG_FW_LOADER_COMPRESS; skipping this newer-kernel option.")
+             elif value == "n":
+                 print(f"::notice::CONFIG_{key} is not defined by this kernel and is therefore disabled.")
+             else:
+                 raise SystemExit(f"Required Droidspaces option CONFIG_{key} is not defined by this kernel.")
+             del options[key]
+
+         lines = config_path.read_text().splitlines()
+         found = set()
+         updated = []
+         for line in lines:
+             match = re.match(r"^(?:# )?CONFIG_([A-Z0-9_]+)(?:=| is not set)", line)
+             if match and match.group(1) in options:
+                 key = match.group(1)
+                 updated.append(f"CONFIG_{key}={options[key]}")
+                 found.add(key)
+             else:
+                 updated.append(line)
+         for key, value in options.items():
+             if key not in found:
+                 updated.append(f"CONFIG_{key}={value}")
+         config_path.write_text("\n".join(updated) + "\n")
+         expected_path = Path(os.environ["RUNNER_TEMP"]) / "droidspaces-kconfig.json"
+         expected_path.write_text(json.dumps(options))
+         with open(os.environ["GITHUB_ENV"], "a") as github_env:
+             github_env.write(f"DROIDSPACES_KCONFIG={expected_path}\n")
+         PY
+
+         patch_dir="$(mktemp -d)"
+         trap 'rm -rf "$patch_dir"' EXIT
+         curl -fsSL "https://raw.githubusercontent.com/ravindu644/Droidspaces-OSS/158810fb918307cf1dee1de910fd23b613d92c0f/Documentation/resources/kernel-patches/non-GKI/01.fix_kernel_panic_in_xt_qtaguid.patch" -o "$patch_dir/01.patch"
+         curl -fsSL "https://raw.githubusercontent.com/ravindu644/Droidspaces-OSS/158810fb918307cf1dee1de910fd23b613d92c0f/Documentation/resources/kernel-patches/non-GKI/02.fix_restore%20cgroup%20file%20prefix%20handling%20.patch" -o "$patch_dir/02.patch"
+         if [ -f net/netfilter/xt_qtaguid.c ]; then
+            if ! git apply --check "$patch_dir/01.patch"; then
+               echo "::error::The kernel contains xt_qtaguid.c, but the Droidspaces qtaguid patch does not apply. Update the kernel source or patch before building."
+               exit 1
+            fi
+            git apply "$patch_dir/01.patch"
+            echo "Applied Droidspaces qtaguid patch."
+         else
+            echo "::warning::The kernel has no net/netfilter/xt_qtaguid.c, so the qtaguid-specific patch is not applicable."
+         fi
+
+         if git apply --check "$patch_dir/02.patch" >/dev/null 2>&1; then
+            git apply "$patch_dir/02.patch"
+            echo "Applied upstream Droidspaces cgroup patch."
+         elif [ -f kernel/cgroup.c ]; then
+            python3 - <<'PY'
+         from pathlib import Path
+
+         path = Path("kernel/cgroup.c")
+         source = path.read_text()
+         function_start = source.find("static int cgroup_add_file(")
+         if function_start < 0:
+             raise SystemExit("Cannot find cgroup_add_file() for the 4.4 compatibility patch.")
+         function_end = source.find("\n}", function_start)
+         if function_end < 0:
+             raise SystemExit("Cannot find the end of cgroup_add_file().")
+         function = source[function_start:function_end]
+         anchor = "\treturn 0;"
+         if function.count(anchor) != 1:
+             raise SystemExit("Cannot safely locate cgroup_add_file() return for the 4.4 compatibility patch.")
+         required_symbols = ("CGRP_ROOT_NOPREFIX", "CFTYPE_NO_PREFIX", "kernfs_create_link")
+         if not all(symbol in source for symbol in required_symbols[:2]):
+             raise SystemExit("The 4.4 cgroup implementation lacks symbols required by the Droidspaces compatibility patch.")
+         kernfs_header = Path("include/linux/kernfs.h")
+         if not kernfs_header.is_file() or required_symbols[2] not in kernfs_header.read_text():
+             raise SystemExit("The 4.4 kernel lacks kernfs_create_link() required by the Droidspaces compatibility patch.")
+         addition = (
+             "\tif (cft->ss && (cgrp->root->flags & CGRP_ROOT_NOPREFIX) && "
+             "!(cft->flags & CFTYPE_NO_PREFIX)) {\n"
+             "\t\tsnprintf(name, CGROUP_FILE_NAME_MAX, \"%s.%s\",\n"
+             "\t\t\t cgroup_on_dfl(cgrp) ? cft->ss->name : cft->ss->legacy_name,\n"
+             "\t\t\t cft->name);\n"
+             "\t\tkernfs_create_link(cgrp->kn, name, kn);\n"
+             "\t}\n\n"
+         )
+         patched = function.replace(anchor, addition + anchor, 1)
+         path.write_text(source[:function_start] + patched + source[function_end:])
+         PY
+            echo "Applied Droidspaces cgroup compatibility patch for kernel/cgroup.c."
+         else
+            echo "::error::The upstream Droidspaces cgroup patch does not apply and no supported kernel/cgroup.c compatibility path was found."
+            exit 1
+         fi
+    - name: LTO
+      run: |
+         if [ ${{ inputs.kernel-url }} != false ]; then
+            cd kernel-dir
+         fi
+         if [ ${{ inputs.disable-lto }} = true ]; then
+             if grep -q "LTO" "arch/arm64/configs/${{ inputs.kernel-config }}"
+             then
+                  sed -i 's/CONFIG_LTO=y/CONFIG_LTO=n/' arch/arm64/configs/${{ inputs.kernel-config }}
+                  sed -i 's/CONFIG_LTO_CLANG=y/CONFIG_LTO_CLANG=n/' arch/arm64/configs/${{ inputs.kernel-config }}
+                  sed -i 's/CONFIG_THINLTO=y/CONFIG_THINLTO=n/' arch/arm64/configs/${{ inputs.kernel-config }}
+                  echo "CONFIG_LTO_NONE=y" | tee -a arch/arm64/configs/${{ inputs.kernel-config }} >/dev/null
+             fi
+         fi
+    - name: Setup KernelSU
+      run: |
+         if [ ${{ inputs.kernel-url }} != false ]; then
+            cd kernel-dir
+         fi
+         if [ ${{ inputs.kernel-url }} == false ]; then
+            if [ ${{ inputs.kernel-branch }} != main ]; then
+               ${{ inputs.kernel-branch }}
+            fi
+         fi
+         rm -rf KernelSU
+         if [ ${{ inputs.kernelsu }} == main ]; then
+            curl -LSs "https://raw.githubusercontent.com/FirmanBell/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s main
+         elif [ ${{ inputs.kernelsu }} == old ]; then
+            curl -LSs "https://raw.githubusercontent.com/Lolipop-16/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s main
+         elif [ ${{ inputs.kernelsu }} != false ]; then
+            ${{ inputs.kernelsu }}
+         fi
+    - name: Compile
+      run: |
+         mkdir -p -v out
+         if [ ${{ inputs.kernel-url }} != false ]; then
+            cd kernel-dir
+            COMMAND="make -j$(nproc --all) ${{ inputs.kernel-config }} ARCH=arm64 O=../out"
+            CONFIG_PATH="../out/.config"
+         fi
+         if [ ${{ inputs.kernel-url }} == false ]; then
+            COMMAND="make -j$(nproc --all) ${{ inputs.kernel-config }} ARCH=arm64 O=out"
+            CONFIG_PATH="out/.config"
+         fi
+         if [ ${{ inputs.aosp-clang }} == false ]; then
+            echo "aosp-clang disable"
+         else
+            export PATH=$HOME/clang/bin:$HOME/gcc-64/bin:$HOME/gcc-32/bin:$PATH
+         fi
+         export KBUILD_BUILD_USER="dark"
+         export KBUILD_BUILD_HOST="side"
+         if [ ${{ inputs.compiler }} == gcc ]; then
+            COMMAND+=" CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- CROSS_COMPILE_COMPAT=arm-linux-gnueabi-"
+         elif [ ${{ inputs.compiler }} == clang ] && [ ${{ inputs.aosp-clang }} == false ]; then
+            COMMAND+=" CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- CROSS_COMPILE_COMPAT=arm-linux-gnueabi- CC=clang"
+         elif [ ${{ inputs.compiler }} == clang ] && [ ${{ inputs.aosp-clang }} != false ]; then
+            COMMAND+=" CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- CLANG_TRIPLE=aarch64-linux-gnu- CC=clang"
+         elif [ ${{ inputs.compiler }} == llvm ] && [ ${{ inputs.aosp-clang }} == false ]; then
+            COMMAND+=" CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- CROSS_COMPILE_COMPAT=arm-linux-gnueabi- CC=clang LLVM=1 LLVM_IAS=0 AR=llvm-ar NM=llvm-nm STRIP=llvm-strip OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf HOSTCC=clang HOSTCXX=clang++ HOSTAR=llvm-ar"
+         elif [ ${{ inputs.compiler }} == llvm ] && [ ${{ inputs.aosp-clang }} != false ]; then
+            COMMAND+=" CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- CLANG_TRIPLE=aarch64-linux-gnu- CC=clang LLVM=1 LLVM_IAS=0 AR=llvm-ar NM=llvm-nm STRIP=llvm-strip OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf HOSTCC=clang HOSTCXX=clang++ HOSTAR=llvm-ar"
+         fi
+         ${COMMAND}
+         python3 - "$CONFIG_PATH" "$DROIDSPACES_KCONFIG" <<'PY'
+         import json
+         import re
+         import sys
+         from pathlib import Path
+
+         config_path, expected_path = map(Path, sys.argv[1:])
+         expected = json.loads(expected_path.read_text())
+         actual = {}
+         for line in config_path.read_text().splitlines():
+             match = re.match(r"^CONFIG_([A-Z0-9_]+)=(.*)$", line)
+             if match:
+                 actual[match.group(1)] = match.group(2)
+                 continue
+             match = re.match(r"^# CONFIG_([A-Z0-9_]+) is not set$", line)
+             if match:
+                 actual[match.group(1)] = "n"
+         mismatches = [
+             f"CONFIG_{key}: expected {value}, got {actual.get(key, 'missing')}"
+             for key, value in expected.items()
+             if actual.get(key) != value
+         ]
+         if mismatches:
+             print("::error::The resolved kernel config is missing required Droidspaces options:")
+             print("\n".join(mismatches))
+             raise SystemExit(1)
+         print(f"Verified all {len(expected)} required Droidspaces config options.")
+         PY
+         COMMAND+=" all"
+         ${COMMAND}
+    - name: AnyKernel3
+      run: |
+          git clone ${{ inputs.AK3 }} AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/.github AnyKernel3/LICENSE AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
+          if [[ -f out/arch/arm64/boot/Image.gz-dtb ]]; then
+            cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
+          elif [[ -f out/arch/arm64/boot/Image-dtb ]]; then
+            cp out/arch/arm64/boot/Image-dtb AnyKernel3/Image-dtb
+          elif [[ -f out/arch/arm64/boot/Image.gz ]]; then
+            cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
+          elif [[ -f out/arch/arm64/boot/Image ]]; then
+            cp out/arch/arm64/boot/Image AnyKernel3/Image
+          fi
+          if [ -f out/arch/arm64/boot/dtbo.img ]; then
+            cp out/arch/arm64/boot/dtbo.img AnyKernel3/dtbo.img
+          fi
+    - name: Upload
+      run: |
+          mkdir Upload
+          cp -rf AnyKernel3/* Upload
+    - id: Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: "${{ inputs.name }}"
+        path: Upload/*
+
+# Enjoy Your Life....
